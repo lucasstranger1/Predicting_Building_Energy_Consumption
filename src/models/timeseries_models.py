@@ -195,7 +195,13 @@ def run_lstm(
 
     NOTE: For best results, run on GPU. Set CUDA_VISIBLE_DEVICES appropriately.
     """
-    device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+    # Device priority: CUDA (cloud/HPC) → MPS (Apple Silicon) → CPU
+    if torch.cuda.is_available():
+        device = torch.device("cuda")
+    elif torch.backends.mps.is_available():
+        device = torch.device("mps")   # Apple M-series GPU (free 3-5x speedup)
+    else:
+        device = torch.device("cpu")
     print(f"LSTM using device: {device}")
 
     train_ds = MeterSequenceDataset(train_df.sort_values("timestamp"))
