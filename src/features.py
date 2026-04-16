@@ -212,9 +212,9 @@ FEATURE_COLS = [
     "hour_sin", "hour_cos", "dow_sin", "dow_cos",
     # Calendar
     "is_weekend", "is_holiday",
-    # Weather
+    # Weather (cloud_coverage and precip_depth_1_hr excluded — 40-56% missing,
+    # too sparse for reliable interpolation; would inject bias into linear models)
     "air_temperature", "dew_temperature", "wind_speed",
-    "cloud_coverage", "precip_depth_1_hr",
     # Rolling weather
     "temp_rolling_mean_6h", "temp_rolling_mean_24h", "temp_rolling_std_24h",
     # Lag
@@ -236,7 +236,7 @@ TARGET_COL = "log_meter_reading"
 def build_features(df: pd.DataFrame) -> pd.DataFrame:
     """
     Run all feature engineering steps in order.
-    Returns DataFrame with all 28 features and the target column ready for modeling.
+    Returns DataFrame with all features and the target column ready for modeling.
 
     NOTE: Lag features require the full time series (train+val joined).
           Run build_features() BEFORE splitting into train/val.
@@ -254,5 +254,19 @@ def build_features(df: pd.DataFrame) -> pd.DataFrame:
     n_before = len(df)
     df = df.dropna(subset=["meter_lag_24h", "meter_lag_168h"]).reset_index(drop=True)
     print(f"Dropped {n_before - len(df):,} rows with NaN lags (first 168h per building).")
+
+    # Safety fill: any remaining NaNs in feature columns get site-level median,
+    # then global median fallback. Protects linear models (sklearn rejects NaN).
+    remaining_nan = df[FEATURE_COLS].isnull().sum()
+    remaining_nan = remaining_nan[remaining_nan > 0]
+    if len(remaining_nan) > 0:
+        print(f"Filling residual NaNs in {len(remaining_nan)} feature column(s): {list(remaining_nan.index)}")
+        for col in remaining_nan.index:
+            if col in df.columns:
+                if "site_id" in df.columns:
+                    site_med = df.groupby("site_id")[col].transform("median")
+                    df[col] = df[col].fillna(site_med)
+                df[col] = df[col].fillna(df[col].median())
+                df[col] = df[col].fillna(0)   # last resort
 
     return df
